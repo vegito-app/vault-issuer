@@ -1,0 +1,53 @@
+name: Go
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'New release tag (e.g. v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: stable
+          cache: false
+      - run: go test ./...
+      - run: go vet ./...
+
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    concurrency: release-main
+    permissions:
+      contents: write
+    steps:
+      - name: Create version tag and GitHub release at the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          number='(0|[1-9][0-9]*)'
+          [[ "$VERSION" =~ ^v$number\.$number\.$number$ ]] || exit 1
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          [[ "$head" == "$GITHUB_SHA" ]] || exit 1
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$VERSION" -f sha="$GITHUB_SHA" >/dev/null
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "$VERSION" --generate-notes
